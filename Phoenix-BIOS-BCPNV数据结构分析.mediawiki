@@ -1,0 +1,99 @@
+ Phoenix BIOS BCPNV数据结构分析
+        20190315 by Thompson
+
+    Phoenix BIOS源代码编译完成后会生成3个文件：
+    *.LST		文本文件
+    *.ROM		BIOS文件
+    *.WPH		BIOS文件和一些附加信息
+    *.LST文件包含一些编译信息
+    *.ROM文件的内容被完全包含在*.WPH文件的开头，其大小精确地等于BIOS所在芯片的容量
+    *.WPH文件的开头就是*.ROM文件，末尾附加上的信息用于供刷新BIOS或DMI所使用的软件读取
+
+    今天我们解释一下*.LST文件内容的含义和*.ROM文件中BCPNV数据结构的含义
+    首先提取一份编译好的*.ROM文件，我们以Acer 4710G的VLV-118.ROM为例进行说明
+    用十六进制编辑器打开VLV-118.ROM，搜索字符串"BCPNV "，注意字符串结尾的空格，搜索结果是唯一的
+    在偏移量000EF742处有ASCII字符串"BCPNV "
+    BCPNV的全称是BIOS Configuration Parameter Non-volatile random-access memory
+    偏移量	长度	数值	含义
+    000EF742	7字节		"BCPNV "，字符串以0x00结束，符合C语言风格
+    000EF749	1字节	0x01	版本号0.1，高4位是主版本号，低4位是子版本号
+    000EF74A	2字节	0x001F	BCPNV数据结构长度，它表示000EF760是数据结构的最后一个字节
+                                同时我们可以知道真正的数据长度是31-10=21字节
+    000EF74C	1字节	0x00	CMOS Control
+    000EF74D	2字节	0x7722	CMOS Default Table Offset，这是BCPNV在内存中的地址
+    000EF74F	2字节	0x7722	CMOS Default Table Size
+    000EF751	1字节	0x00	Extend CMOS Start
+    000EF752	1字节	0x00	Extend CMOS End
+    000EF753	2字节	0x3467	CMOS CRC Signature，重要，用于计算CMOS CRC保存在NVRAM中
+                                每次开机BIOS会对NVRAM中的数据进行校验，不通过则重置
+    000EF755	2字节	0xFFFF	CMOS CRC Mask，上一个域的掩码
+    000EF757	2字节	0x79BE	Token Table Start Offset，Token Table在内存中的地址
+                                根据上面BCPNV在内存中的地址，可以推断出Token Table在*.ROM文件中的位置
+                                0x000EF742+(0x79BE-0x7722)=0x000EF9DE
+    000EF759	2字节	0x7FD3	Token Table End Offset，Token Table在内存中结束的地址
+                                根据上面BCPNV在内存中的地址，可以推断出Token Table的最后一个字节在0x000EFFF2
+    000EF75B	2字节	0x77B6	Standard Defaults Offset，标准默认值偏移量，表示NVRAM中标准默认数值的地址
+                                根据上面BCPNV在内存中的地址，可以推断出标准默认值在*.ROM文件中的位置
+                                0x000EF742+(0x77B6-0x7722)=0x000EF7D6
+    000EF75D	2字节	0x78B6	Manufacturing Defaults Offset，厂商默认值偏移量，NVRAM中厂商默认数值的地址
+                                根据上面BCPNV在内存中的地址，可以推断出厂商默认值在*.ROM文件中的位置
+                                0x000EF742+(0x78B6-0x7722)=0x000EF8D6
+                                将两个默认值的地址一相减，可以发现一套默认值占用0x100=256字节
+    000EF75F	2字节	0x40C1	NVRAM Media Start Offset
+    至此，该数据结构分析完毕。可以发现，在它后面是字符串BCPKER，这是另一个数据结构
+
+    以上分析让我们知道NVRAM中的默认值是多少，但是不知道其具体含义，接下来分析*.LST文件，揭开其神秘面纱
+    从第三行的NVRAMMAP我们可以看出，本文件是NVRAM的一张地图
+    接下来有一张表，表头是Token、Media、Start、Width、Std、Mfg、Attributes、Name
+    含义分别为Token、Token所在的介质、起始地址、宽度、标准默认值、厂商默认值、属性和名字
+    从最后一列的名字我们可以知道其实NVRAM中保存的就是这些变量的数值
+    我们可以看到其中有些数值的起始地址比较大，大于0x100，这就超出了上面得出的256字节，这是为什么呢？
+    其实是因为要在256字节内写下如此多的变量，要是用字节存储那么就存不下了，于是存储的时候用的是若干比特位
+    起始地址以十六进制的方式记录了一个变量在NVRAM中的比特位偏移量，而宽度一栏则记录了一个变量占据多少比特位
+    这种存储方式给人类阅读变量带来了麻烦，却可以节省空间
+    我们可以根据名字一栏和地址宽度信息在*.ROM文件中的两套默认值里找到具体数值，看看两列默认值给出的是否正确
+
+    其实至此我们已经可以手工修改*.ROM甚至是*.WPH来修改BIOS了
+    其中最著名的例子就是手工修改cmosSataAhciMode和cmosCPU_VT_Ena
+    修改了这两个变量后刷新BIOS，就可以开启AHCI模式和CPU的VT，具体做法大家可以尝试。刷新BIOS有风险，操作需谨慎
+
+    为了避免这种风险，不刷新BIOS而开启AHCI模式或CPU的VT，我们只能手工修改NVRAM中的数值而不是*.ROM中的数值
+    在这里我们使用RWEverything的RW utility来修改NVRAM
+    打开Rw.exe，点击Specific-IO Index/Data-CMOS - 70/71以打开NVRAM
+    我们发现偏移0x00和0x80所在行的数字会不停地变动，那是CMOS时钟在跳动
+    进一步观察可以发现这256字节中，上半页和下半页惊人地一致，所以这256字节并不对应一套默认值
+    这里只有一套默认值的一半，那么另一半呢？它就在另一个页面里，点击Specific-IO Index/Data-Upper CMOS - 72/73
+    我们发现这张页面也是上下对应，于是两张页面的上半区拼成了256字节，刚好对应一套默认值
+    于是我们可以大肆地在NVRAM里面修改变量了。我改完以后重启准备生效时发现BIOS配置重置了，因为我没改校验值
+    那么怎么修改校验值呢？实际上需要修改两处校验值，分别是cmosChecksumHi、cmosChecksumLo和cmosCRC
+    观察一下*.LST文件中的属性一列，刚好是标着C属性的两处，这个属性代表它是校验值
+    其中cmosChecksumHi和cmosChecksumLo比较好算，它就是NVRAM偏移量0x10到0x2D的16位checksum值
+    也就是说，将NVRAM中偏移量0x10到0x2D的数值按照字节相加后取低16位即可
+
+    cmosCRC比较难算，因为如果人工计算它，需要很长时间，涉及数百个变量，一般只能让计算机算
+    那么有哪些变量参与到cmosCRC的计算当中去了呢？实际上所有属性中标有K的变量都参与了
+    这样你就无法通过直接使用NVRAM中的字节来计算cmosCRC，而必须经过比特位的转换
+    我们之前提到的CMOS CRC Signature也参与了运算，而且使用的CRC算法也不是公开的算法，而是Phoenix定制的算法
+
+    该算法概要如下：
+    1.遍历Token Table。实际上Token Table那一列表示的是*.ROM文件中Token Table内的偏移量，所谓的Token其实只是偏移量
+    2.我们观察发现这些Token都是以3作为增量，所以*.ROM文件中的Token Table的数据结构就是若干3字节的组合
+    3.其中第一个字节表示这个Token存在在哪里，实际上就是变量存在在哪里，其中一般只有0x50和0x51两个有效值
+    4.这两个有效值对应*.LST文件中Media那一列的0和1，分别对应NVRAM的前半个页面和后半个页面
+    5.计算时除了这两个有效值，其它数值的Token均被忽略从而不参与运算
+    6.后两个字节其实也是指明了Token在某个页面的偏移量。观察发现它的值和*.LST文件中的Start一列很像
+    7.实际上后两个字节是*.LST文件中的Start列和Width列的数值拼起来的，其中高4位表示宽度，其余位表示偏移量
+    8.高4位能表示0-15这16个数，表示一个变量最多占用16个比特位，也就是2字节，偏移量的计算还是一样的
+    9.通过NVRAM的数值和BIOS中的这张Token Table，程序可以算出一张所有参与运算的Token的数值列表
+    10.这个CRC算法的初值就是CMOS CRC Signature，程序会对它进行复杂的异或和循环移位操作，每次异或由Token的数值参与
+    11.经过这样的几百次循环计算后得到最终的16位CRC值
+
+    我将两个校验值计算正确后填写进NVRAM中以后，重启时BIOS检查通过，就没有再重置NVRAM中的变量了
+    但是重启这个过程是不会真正启用其中的CPU的VT的，因为对于BIOS来说，重启和关机再开机是两件不同的事情
+    重启电脑和关机再开机的不同体现在NVRAM中的变量里，每次BIOS执行时都会检查这件事然后置相应的位，然后写校验值
+    在启用CPU的VT的过程中，重启是不会让配置生效的，因为在这个过程中，BIOS没有执行配置VT的相关子程序
+    所以会出现一件事：我已经开启了VT，然后配置NVRAM关闭了它，但是无论重启多少次，用软件检测时发现VT依然开启
+    只有关机之后再次开机，中间存在一个断电的过程，BIOS才会执行配置VT的相关子程序，让配置真正生效
+    我之所以在NVRAM中配置VT，其实不仅仅想不刷新BIOS，还想动态开启和关闭CPU的VT
+
+    至此，这两个文件已经分析完毕
