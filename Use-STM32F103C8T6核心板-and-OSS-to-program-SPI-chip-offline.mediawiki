@@ -1,0 +1,69 @@
+Use STM32F103C8T6核心板 and OSS to program SPI chip offline
+::::20190312-20190315
+::In order to backup BIOS offline, we use STM32F103C8T6核心板(also called bluepill, ￥15) and open source software to operate a chip which has SPI interface. Thus if we damage the chip, we can restore it easily.
+
+1.hardware connection
+
+::	STM32F103C8T6核心板PA5----SPI chip SCLK
+::	STM32F103C8T6核心板PA4----SPI chip SS
+::	STM32F103C8T6核心板PA7----SPI chip MOSI
+::	STM32F103C8T6核心板PA6----SPI chip MISO
+::	STM32F103C8T6核心板3V3----SPI chip VCC
+::	Connect more wires may cause unstable situation
+::	I use micro chip r/w clip and DuPont line to achieve the connection(￥70)
+::	Connect STM32F103C8T6核心板 with your PC via USB
+
+2.firmware preparation
+
+::	Use stm32-vserprog(https://github.com/dword1511/stm32-vserprog.git) 20130331.hex
+::	Flash the hex file into STM32F103C8T6 through USART1, refer to doc from STMicroelectronics
+
+3.software preparation
+
+::	3.1.Windows XP
+::::		3.1.1.Install STM32 Virtual COM Port Driver
+::::::		3.1.2.Compile flashrom using MinGW
+::::::::			3.1.2.1.Prepare libusb-win32
+::::::::::				Extract libusb-win32-bin-1.2.6.0\include\lusb0_usb.h to MinGW\include
+::::::::::				Extract libusb-win32-bin-1.2.6.0\lib\gcc\libusb.a    to MinGW\lib
+::::::::			3.1.2.2.Prepare libusb
+::::::::::				Extract libusb-1.0.22.7z\include\libusb-1.0\libusb.h  to MinGW\include
+::::::::::				Extract libusb-1.0.22.7z\MinGW32\dll\libusb-1.0.dll.a to MinGW\lib
+::::::::			3.1.2.3.Prepare flashrom(https://review.coreboot.org/flashrom)
+::::::::::				tar fvx *flashrom.tar* && cd flashrom && git checkout 0cacb11
+::::::::			3.1.2.4.Compile flashrom
+::::::::::				time make
+::::::::			3.1.2.5.Testing flashrom
+::::::::::				Extract the following two files to the path contains flashrom.exe
+::::::::::					libusb-1.0.22.7z\MinGW32\dll\libusb-1.0.dll
+::::::::::					libusb-win32-bin-1.2.6.0\bin\x86\libusb0_x86.dll
+::::::::::				Rename libusb0_x86.dll to libusb0.dll
+::::::::::				./flashrom.exe
+::	3.2.Ubuntu 12.04
+::::		3.2.1.To install flashrom, use the following command.
+::::::			sudo apt-get install flashrom
+::::::		      This command will install flashrom v0.9.5.2-r1517
+::::		3.2.2.You can also compile flashrom yourself
+
+4.SPI chip operation
+
+::	4.1.Windows XP
+::::		4.1.1.Look up device manager to find out the COM number the device uses, for example COM3
+::::		4.1.2.To detect the SPI chip, use the following command
+::::::			./flashrom.exe -p serprog:dev=com3
+::::::		      If it succeeds, you can go on to the next step, or check the wrong place
+::::		4.1.3.You can read the chip content to a file with the following command
+::::::			./flashrom.exe -p serprog:dev=com3 -r somefile.bin
+::::		4.1.4.You can write a file to the SPI chip with the following command
+::::::			./flashrom.exe -p serprog:dev=com3 -w somefile.bin
+::	4.2.Ubuntu 12.04
+::::		4.2.1.Find out the device file under /dev with the following command, for example ttyACM0
+::::::			ls /dev/ttyACM*
+::::		4.2.2.To detect the SPI chip, use the following command
+::::::			sudo flashrom -p serprog:dev=/dev/ttyACM0:9600
+::::::		      If it succeeds, you can go on to the next step, or check the wrong place
+::::		4.2.3.You can read the chip content to a file with the following command
+::::::			sudo flashrom -p serprog:dev=/dev/ttyACM0:9600 -r somefile.bin
+::::		4.2.4.You can write a file to the SPI chip with the following command
+::::::			sudo flashrom -p serprog:dev=/dev/ttyACM0:9600 -w somefile.bin
+::::	Note: If the baud rate is too high, you may get a corruptive file or damage the chip content.
